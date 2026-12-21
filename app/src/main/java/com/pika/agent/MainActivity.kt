@@ -14,8 +14,18 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -28,20 +38,39 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.AutoAwesome
+import androidx.compose.material.icons.rounded.CheckCircle
+import androidx.compose.material.icons.rounded.Download
+import androidx.compose.material.icons.rounded.Home
+import androidx.compose.material.icons.rounded.Key
+import androidx.compose.material.icons.rounded.Mic
+import androidx.compose.material.icons.rounded.PhoneAndroid
+import androidx.compose.material.icons.rounded.PlayArrow
+import androidx.compose.material.icons.rounded.Security
+import androidx.compose.material.icons.rounded.Stop
 import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
+import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.FilterChip
+import androidx.compose.material3.Icon
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
+import androidx.compose.material3.NavigationBarItemDefaults
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Slider
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.darkColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -55,7 +84,10 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.scale
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalLifecycleOwner
 import androidx.compose.ui.res.painterResource
@@ -67,6 +99,29 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import java.io.File
+import java.util.Locale
+
+private val BgObsidian = Color(0xFF090D16)
+private val CardNavy = Color(0xFF121A2B)
+private val CardBorder = Color(0xFF1E2B45)
+private val AccentBlue = Color(0xFF38BDF8)
+private val PrimaryBlue = Color(0xFF2563EB)
+private val AccentEmerald = Color(0xFF10B981)
+private val AccentAmber = Color(0xFFF59E0B)
+private val TextMuted = Color(0xFF94A3B8)
+
+private val PikaDarkColors = darkColorScheme(
+    primary = AccentBlue,
+    onPrimary = Color(0xFF031525),
+    secondary = AccentEmerald,
+    background = BgObsidian,
+    onBackground = Color(0xFFF1F5F9),
+    surface = CardNavy,
+    onSurface = Color(0xFFF1F5F9),
+    surfaceVariant = Color(0xFF1A2438),
+    onSurfaceVariant = TextMuted
+)
 
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -74,8 +129,10 @@ class MainActivity : ComponentActivity() {
         val storage = PikaStorage(this)
         val apiClient = ApiClient(storage)
         setContent {
-            MaterialTheme {
-                PikaApp(storage = storage, apiClient = apiClient)
+            MaterialTheme(colorScheme = PikaDarkColors) {
+                Surface(modifier = Modifier.fillMaxSize(), color = BgObsidian) {
+                    PikaApp(storage = storage, apiClient = apiClient)
+                }
             }
         }
     }
@@ -121,13 +178,25 @@ private fun isNotificationListenerEnabled(context: Context): Boolean {
     return enabled.contains(context.packageName, ignoreCase = true)
 }
 
+private fun isVoskModelPresent(context: Context): Boolean {
+    val dir = File(context.filesDir, "vosk-model")
+    return dir.exists() && dir.isDirectory && (dir.listFiles()?.isNotEmpty() == true)
+}
+
+private data class NavTab(val label: String, val icon: ImageVector)
+
 @Composable
 private fun PikaApp(storage: PikaStorage, apiClient: ApiClient) {
     val context = LocalContext.current
     var selectedTab by remember { mutableIntStateOf(0) }
-    val tabs = listOf("Home", "API", "Style", "Safety", "HiOS")
+    val tabs = listOf(
+        NavTab("Home", Icons.Rounded.Home),
+        NavTab("API", Icons.Rounded.Key),
+        NavTab("Style", Icons.Rounded.AutoAwesome),
+        NavTab("Safety", Icons.Rounded.Security),
+        NavTab("Phone", Icons.Rounded.PhoneAndroid)
+    )
 
-    // Automatically ask for all missing runtime permissions when the app opens.
     val autoPermLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.RequestMultiplePermissions()
     ) { }
@@ -141,14 +210,22 @@ private fun PikaApp(storage: PikaStorage, apiClient: ApiClient) {
     }
 
     Scaffold(
+        containerColor = BgObsidian,
         bottomBar = {
-            NavigationBar {
-                tabs.forEachIndexed { index, title ->
+            NavigationBar(containerColor = Color(0xFF0D1321)) {
+                tabs.forEachIndexed { index, tab ->
                     NavigationBarItem(
                         selected = selectedTab == index,
                         onClick = { selectedTab = index },
-                        icon = { Text(title.take(1), fontWeight = FontWeight.Bold) },
-                        label = { Text(title) }
+                        icon = { Icon(tab.icon, contentDescription = tab.label) },
+                        label = { Text(tab.label) },
+                        colors = NavigationBarItemDefaults.colors(
+                            selectedIconColor = Color(0xFF031525),
+                            selectedTextColor = AccentBlue,
+                            indicatorColor = AccentBlue,
+                            unselectedIconColor = TextMuted,
+                            unselectedTextColor = TextMuted
+                        )
                     )
                 }
             }
@@ -158,7 +235,7 @@ private fun PikaApp(storage: PikaStorage, apiClient: ApiClient) {
             modifier = Modifier
                 .fillMaxSize()
                 .padding(innerPadding)
-                .padding(14.dp)
+                .padding(horizontal = 16.dp, vertical = 12.dp)
         ) {
             Row(
                 verticalAlignment = Alignment.CenterVertically,
@@ -168,33 +245,49 @@ private fun PikaApp(storage: PikaStorage, apiClient: ApiClient) {
                     painter = painterResource(id = R.drawable.ic_launcher_foreground),
                     contentDescription = "Pika logo",
                     modifier = Modifier
-                        .size(40.dp)
-                        .clip(RoundedCornerShape(10.dp))
+                        .size(44.dp)
+                        .clip(RoundedCornerShape(12.dp))
+                        .background(Color(0xFF17223B))
                 )
-                Spacer(Modifier.width(10.dp))
-                Column {
+                Spacer(Modifier.width(12.dp))
+                Column(modifier = Modifier.weight(1f)) {
                     Text(
                         text = "Pika Agent",
-                        style = MaterialTheme.typography.headlineSmall,
-                        fontWeight = FontWeight.Bold
+                        style = MaterialTheme.typography.titleLarge,
+                        fontWeight = FontWeight.Bold,
+                        color = Color.White
                     )
                     val configured = storage.getConfiguredSlotCount()
                     Text(
-                        text = if (configured > 0) "$configured API slot(s) configured" else "API not configured yet",
+                        text = if (configured > 0) "$configured/5 API ready • \"${storage.wakeWord}\"" else "Tap API to connect a model",
                         style = MaterialTheme.typography.bodySmall,
-                        color = if (configured > 0) Color(0xFF15803D) else Color(0xFFB45309)
+                        color = if (configured > 0) AccentEmerald else AccentAmber
                     )
                 }
             }
-            Spacer(Modifier.height(10.dp))
+            Spacer(Modifier.height(12.dp))
 
             when (selectedTab) {
                 0 -> HomeTab(storage, onOpenApiTab = { selectedTab = 1 })
                 1 -> ApiTab(storage, apiClient)
                 2 -> StyleTab(storage)
                 3 -> SafetyTab(storage)
-                4 -> HiOsTab()
+                4 -> PhoneSetupTab()
             }
+        }
+    }
+}
+
+@Composable
+private fun PikaCard(content: @Composable () -> Unit) {
+    Card(
+        modifier = Modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(20.dp),
+        colors = CardDefaults.cardColors(containerColor = CardNavy),
+        border = BorderStroke(1.dp, CardBorder)
+    ) {
+        Column(modifier = Modifier.padding(16.dp)) {
+            content()
         }
     }
 }
@@ -205,8 +298,13 @@ private fun HomeTab(storage: PikaStorage, onOpenApiTab: () -> Unit) {
     val lifecycleOwner = LocalLifecycleOwner.current
 
     var status by remember { mutableStateOf(VoiceService.statusText) }
+    var voiceState by remember { mutableStateOf(VoiceService.voiceState) }
     var transcript by remember { mutableStateOf(VoiceService.lastTranscript) }
     var reply by remember { mutableStateOf(VoiceService.lastReply) }
+    var modelReady by remember { mutableStateOf(isVoskModelPresent(context)) }
+    var isDownloading by remember { mutableStateOf(VoiceService.isDownloadingModel) }
+    var downloadPct by remember { mutableIntStateOf(VoiceService.modelDownloadProgress) }
+
     var draftMode by remember { mutableStateOf(storage.draftMode) }
     var dryRun by remember { mutableStateOf(storage.dryRunMode) }
     var readNotifs by remember { mutableStateOf(storage.readNotificationsAloud) }
@@ -218,20 +316,30 @@ private fun HomeTab(storage: PikaStorage, onOpenApiTab: () -> Unit) {
     var a11yOk by remember { mutableStateOf(isAccessibilityEnabled(context)) }
     var notifOk by remember { mutableStateOf(isNotificationListenerEnabled(context)) }
 
-    fun refreshPermissions() {
+    fun startVoiceService(action: String? = null) {
+        val intent = Intent(context, VoiceService::class.java).apply {
+            if (action != null) this.action = action
+        }
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            context.startForegroundService(intent)
+        } else {
+            context.startService(intent)
+        }
+    }
+
+    fun refreshAll() {
         missingPermsCount = missingRuntimePermissions(context).size
         batteryOk = isIgnoringBatteryOptimizations(context)
         a11yOk = isAccessibilityEnabled(context)
         notifOk = isNotificationListenerEnabled(context)
         configuredCount = storage.getConfiguredSlotCount()
         usage = storage.getDailyApiUsage()
+        modelReady = isVoskModelPresent(context)
     }
 
     DisposableEffect(lifecycleOwner) {
         val observer = LifecycleEventObserver { _, event ->
-            if (event == Lifecycle.Event.ON_RESUME) {
-                refreshPermissions()
-            }
+            if (event == Lifecycle.Event.ON_RESUME) refreshAll()
         }
         lifecycleOwner.lifecycle.addObserver(observer)
         onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
@@ -240,135 +348,232 @@ private fun HomeTab(storage: PikaStorage, onOpenApiTab: () -> Unit) {
     LaunchedEffect(Unit) {
         while (true) {
             status = VoiceService.statusText
+            voiceState = VoiceService.voiceState
             transcript = VoiceService.lastTranscript
             reply = VoiceService.lastReply
+            isDownloading = VoiceService.isDownloadingModel
+            downloadPct = VoiceService.modelDownloadProgress
+            modelReady = isVoskModelPresent(context)
             usage = storage.getDailyApiUsage()
-            delay(1000L)
+            delay(500L)
         }
     }
 
     val permLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.RequestMultiplePermissions()
-    ) { refreshPermissions() }
+    ) { refreshAll() }
 
-    LazyColumn(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+    val pulseTransition = rememberInfiniteTransition(label = "orb")
+    val pulseScale by pulseTransition.animateFloat(
+        initialValue = 0.96f,
+        targetValue = if (voiceState == VoiceState.COMMAND_LISTENING || voiceState == VoiceState.WAKE_LISTENING) 1.08f else 1.0f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(1200, easing = FastOutSlowInEasing),
+            repeatMode = RepeatMode.Reverse
+        ),
+        label = "pulseScale"
+    )
+
+    val orbColor = when (voiceState) {
+        VoiceState.WAKE_LISTENING -> AccentEmerald
+        VoiceState.COMMAND_LISTENING -> AccentBlue
+        VoiceState.THINKING -> Color(0xFF818CF8)
+        VoiceState.SPEAKING -> Color(0xFF38BDF8)
+        VoiceState.DOWNLOADING_MODEL -> AccentAmber
+        else -> Color(0xFF334155)
+    }
+
+    LazyColumn(verticalArrangement = Arrangement.spacedBy(12.dp)) {
         item {
-            Card(modifier = Modifier.fillMaxWidth()) {
-                Column(modifier = Modifier.padding(14.dp)) {
-                    Text("Service Status", fontWeight = FontWeight.SemiBold)
-                    Text(status, style = MaterialTheme.typography.bodyMedium)
-                    Spacer(Modifier.height(4.dp))
-                    Text("Daily API calls: $usage / ${storage.dailyBudgetCap}")
+            PikaCard {
+                Column(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalAlignment = Alignment.CenterHorizontally
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(104.dp)
+                            .scale(pulseScale)
+                            .clip(CircleShape)
+                            .background(
+                                Brush.radialGradient(
+                                    colors = listOf(orbColor, PrimaryBlue.copy(alpha = 0.45f), Color.Transparent)
+                                )
+                            )
+                            .clickable {
+                                if (voiceState == VoiceState.STOPPED) startVoiceService()
+                                else startVoiceService(VoiceService.ACTION_LISTEN_NOW)
+                            },
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(72.dp)
+                                .clip(CircleShape)
+                                .background(CardNavy),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Mic,
+                                contentDescription = "Talk to Pika",
+                                tint = orbColor,
+                                modifier = Modifier.size(34.dp)
+                            )
+                        }
+                    }
+
                     Spacer(Modifier.height(10.dp))
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Button(onClick = {
-                            val intent = Intent(context, VoiceService::class.java)
-                            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                                context.startForegroundService(intent)
+                    Text(
+                        text = status,
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.SemiBold,
+                        color = Color.White
+                    )
+                    Text(
+                        text = "API calls today: $usage / ${storage.dailyBudgetCap}",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = TextMuted
+                    )
+                    Spacer(Modifier.height(12.dp))
+                    Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        Button(
+                            onClick = { startVoiceService() },
+                            colors = ButtonDefaults.buttonColors(containerColor = PrimaryBlue, contentColor = Color.White)
+                        ) {
+                            Icon(Icons.Rounded.PlayArrow, null, modifier = Modifier.size(18.dp))
+                            Spacer(Modifier.width(4.dp))
+                            Text("Start")
+                        }
+                        OutlinedButton(onClick = { startVoiceService(VoiceService.ACTION_LISTEN_NOW) }) {
+                            Icon(Icons.Rounded.Mic, null, modifier = Modifier.size(18.dp))
+                            Spacer(Modifier.width(4.dp))
+                            Text("Listen")
+                        }
+                        OutlinedButton(onClick = { startVoiceService(VoiceService.ACTION_STOP_SERVICE) }) {
+                            Icon(Icons.Rounded.Stop, null, modifier = Modifier.size(18.dp))
+                            Spacer(Modifier.width(4.dp))
+                            Text("Stop")
+                        }
+                    }
+                }
+            }
+        }
+
+        // Offline Wake-Word Model Card (fixes hands-free & lock-screen wake word!)
+        item {
+            PikaCard {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = if (modelReady) "✓ Hands-Free Wake Model Ready" else "Enable Hands-Free Wake Word",
+                            fontWeight = FontWeight.SemiBold,
+                            color = if (modelReady) AccentEmerald else AccentAmber
+                        )
+                        Text(
+                            text = if (modelReady) {
+                                "Say \"${storage.wakeWord}\" anytime — even on the lock screen."
                             } else {
-                                context.startService(intent)
-                            }
-                        }) { Text("Start") }
-
-                        OutlinedButton(onClick = {
-                            val intent = Intent(context, VoiceService::class.java).apply {
-                                action = VoiceService.ACTION_LISTEN_NOW
-                            }
-                            context.startService(intent)
-                        }) { Text("Listen Now") }
-
-                        OutlinedButton(onClick = {
-                            val intent = Intent(context, VoiceService::class.java).apply {
-                                action = VoiceService.ACTION_STOP_SERVICE
-                            }
-                            context.startService(intent)
-                        }) { Text("Stop") }
+                                "Download the offline Vosk model (~40 MB) once so you never have to press Listen."
+                            },
+                            style = MaterialTheme.typography.bodySmall,
+                            color = TextMuted
+                        )
                     }
-                }
-            }
-        }
-
-        item {
-            Card(modifier = Modifier.fillMaxWidth()) {
-                Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    Text("Setup Checklist", fontWeight = FontWeight.SemiBold)
-
-                    SetupStatusRow(
-                        label = "Mic / Call / Contacts / Notif",
-                        ready = missingPermsCount == 0,
-                        buttonText = "Allow",
-                        onClick = {
-                            val missing = missingRuntimePermissions(context)
-                            if (missing.isNotEmpty()) {
-                                permLauncher.launch(missing.toTypedArray())
-                            }
+                    if (!modelReady && !isDownloading) {
+                        Spacer(Modifier.width(8.dp))
+                        Button(
+                            onClick = { startVoiceService(VoiceService.ACTION_DOWNLOAD_MODEL) },
+                            colors = ButtonDefaults.buttonColors(containerColor = AccentBlue, contentColor = Color(0xFF031525))
+                        ) {
+                            Icon(Icons.Rounded.Download, null, modifier = Modifier.size(18.dp))
+                            Spacer(Modifier.width(4.dp))
+                            Text("Get")
                         }
+                    }
+                }
+                if (isDownloading) {
+                    Spacer(Modifier.height(10.dp))
+                    LinearProgressIndicator(
+                        progress = { downloadPct / 100f },
+                        modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(8.dp)),
+                        color = AccentBlue
                     )
+                    Spacer(Modifier.height(4.dp))
+                    Text("Downloading... $downloadPct%", style = MaterialTheme.typography.labelSmall, color = TextMuted)
+                }
+            }
+        }
 
-                    SetupStatusRow(
-                        label = "Battery Optimization Off",
-                        ready = batteryOk,
-                        buttonText = "Allow",
-                        onClick = {
-                            val intent = Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS).apply {
-                                data = Uri.parse("package:${context.packageName}")
-                            }
-                            context.startActivity(intent)
+        item {
+            PikaCard {
+                Text("Setup Checklist", fontWeight = FontWeight.SemiBold, color = Color.White)
+                Spacer(Modifier.height(6.dp))
+                SetupStatusRow(
+                    label = "Mic / Call / Contacts / Notif",
+                    ready = missingPermsCount == 0,
+                    buttonText = "Allow",
+                    onClick = {
+                        val missing = missingRuntimePermissions(context)
+                        if (missing.isNotEmpty()) permLauncher.launch(missing.toTypedArray())
+                    }
+                )
+                SetupStatusRow(
+                    label = "Battery Optimization Off",
+                    ready = batteryOk,
+                    buttonText = "Allow",
+                    onClick = {
+                        val intent = Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS).apply {
+                            data = Uri.parse("package:${context.packageName}")
                         }
-                    )
+                        context.startActivity(intent)
+                    }
+                )
+                SetupStatusRow(
+                    label = "Accessibility (Screen Control)",
+                    ready = a11yOk,
+                    buttonText = "Enable",
+                    onClick = { context.startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)) }
+                )
+                SetupStatusRow(
+                    label = "Notification Access",
+                    ready = notifOk,
+                    buttonText = "Enable",
+                    onClick = { context.startActivity(Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS)) }
+                )
+                SetupStatusRow(
+                    label = "API Key Configured ($configuredCount/5)",
+                    ready = configuredCount > 0,
+                    buttonText = "Open API",
+                    onClick = onOpenApiTab
+                )
+            }
+        }
 
-                    SetupStatusRow(
-                        label = "Accessibility (Screen Control)",
-                        ready = a11yOk,
-                        buttonText = "Enable",
-                        onClick = { context.startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)) }
-                    )
-
-                    SetupStatusRow(
-                        label = "Notification Access",
-                        ready = notifOk,
-                        buttonText = "Enable",
-                        onClick = { context.startActivity(Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS)) }
-                    )
-
-                    SetupStatusRow(
-                        label = "API Key Configured ($configuredCount/5)",
-                        ready = configuredCount > 0,
-                        buttonText = "Open API",
-                        onClick = onOpenApiTab
-                    )
+        item {
+            PikaCard {
+                ToggleRow("Draft Mode (confirm before send)", draftMode) {
+                    draftMode = it; storage.draftMode = it
+                }
+                ToggleRow("Dry-Run Mode (log only)", dryRun) {
+                    dryRun = it; storage.dryRunMode = it
+                }
+                ToggleRow("Read Messages Aloud", readNotifs) {
+                    readNotifs = it; storage.readNotificationsAloud = it
                 }
             }
         }
 
         item {
-            Card(modifier = Modifier.fillMaxWidth()) {
-                Column(modifier = Modifier.padding(14.dp)) {
-                    ToggleRow("Draft Mode (confirm before send)", draftMode) {
-                        draftMode = it
-                        storage.draftMode = it
-                    }
-                    ToggleRow("Dry-Run Mode (log only, no actions)", dryRun) {
-                        dryRun = it
-                        storage.dryRunMode = it
-                    }
-                    ToggleRow("Read Messages Aloud", readNotifs) {
-                        readNotifs = it
-                        storage.readNotificationsAloud = it
-                    }
-                }
-            }
-        }
-
-        item {
-            Card(modifier = Modifier.fillMaxWidth()) {
-                Column(modifier = Modifier.padding(14.dp)) {
-                    Text("Last Heard", fontWeight = FontWeight.SemiBold)
-                    Text(transcript.ifBlank { "—" })
-                    Spacer(Modifier.height(6.dp))
-                    Text("Last Reply", fontWeight = FontWeight.SemiBold)
-                    Text(reply.ifBlank { "—" })
-                }
+            PikaCard {
+                Text("Last Heard", style = MaterialTheme.typography.labelMedium, color = AccentBlue)
+                Text(transcript.ifBlank { "Waiting for voice..." }, color = Color.White)
+                Spacer(Modifier.height(8.dp))
+                Text("Last Reply", style = MaterialTheme.typography.labelMedium, color = AccentEmerald)
+                Text(reply.ifBlank { "—" }, color = Color.White)
             }
         }
     }
@@ -382,18 +587,23 @@ private fun SetupStatusRow(
     onClick: () -> Unit
 ) {
     Row(
-        modifier = Modifier.fillMaxWidth(),
+        modifier = Modifier.fillMaxWidth().padding(vertical = 2.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.SpaceBetween
     ) {
-        Text(
-            text = if (ready) "✓ $label" else "• $label",
-            modifier = Modifier.weight(1f),
-            style = MaterialTheme.typography.bodySmall,
-            color = if (ready) Color(0xFF15803D) else MaterialTheme.colorScheme.onSurface
-        )
+        Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.weight(1f)) {
+            if (ready) {
+                Icon(Icons.Rounded.CheckCircle, null, tint = AccentEmerald, modifier = Modifier.size(16.dp))
+                Spacer(Modifier.width(6.dp))
+            }
+            Text(
+                text = label,
+                style = MaterialTheme.typography.bodySmall,
+                color = if (ready) AccentEmerald else Color(0xFFE2E8F0)
+            )
+        }
         if (!ready) {
-            TextButton(onClick = onClick) { Text(buttonText) }
+            TextButton(onClick = onClick) { Text(buttonText, color = AccentBlue) }
         }
     }
 }
@@ -411,7 +621,7 @@ private fun ApiTab(storage: PikaStorage, apiClient: ApiClient) {
 
     var fetchedModels by remember(slotIndex) { mutableStateOf<List<String>>(emptyList()) }
     var feedback by remember { mutableStateOf("") }
-    var savedBadge by remember { mutableStateOf("Saved") }
+    var savedBadge by remember { mutableStateOf("Saved ✓") }
     var budgetCapText by remember { mutableStateOf(storage.dailyBudgetCap.toString()) }
 
     fun persistCurrentSlot() {
@@ -421,12 +631,11 @@ private fun ApiTab(storage: PikaStorage, apiClient: ApiClient) {
         savedBadge = if (ok) "Saved ✓" else "Save failed"
     }
 
-    // Automatically persist whenever any field changes so config is never lost when leaving the tab or app.
     LaunchedEffect(slotIndex, label, baseUrl, apiKey, model, enabled) {
         persistCurrentSlot()
     }
 
-    LazyColumn(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+    LazyColumn(verticalArrangement = Arrangement.spacedBy(12.dp)) {
         item {
             LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                 items((0 until PikaStorage.MAX_SLOTS).toList()) { idx ->
@@ -446,53 +655,37 @@ private fun ApiTab(storage: PikaStorage, apiClient: ApiClient) {
         }
 
         item {
-            Card(modifier = Modifier.fillMaxWidth()) {
-                Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            PikaCard {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Text("Slot ${slotIndex + 1} Config", fontWeight = FontWeight.SemiBold)
-                        Text(
-                            text = savedBadge,
-                            style = MaterialTheme.typography.labelSmall,
-                            color = Color(0xFF15803D)
-                        )
+                        Text("Slot ${slotIndex + 1} Config", fontWeight = FontWeight.SemiBold, color = Color.White)
+                        Text(savedBadge, style = MaterialTheme.typography.labelSmall, color = AccentEmerald)
                     }
 
-                    ToggleRow("Enabled for failover", enabled) {
-                        enabled = it
-                        persistCurrentSlot()
-                    }
+                    ToggleRow("Enabled for failover", enabled) { enabled = it; persistCurrentSlot() }
                     OutlinedTextField(
-                        value = label,
-                        onValueChange = { label = it },
-                        label = { Text("Label") },
-                        singleLine = true,
-                        modifier = Modifier.fillMaxWidth()
+                        value = label, onValueChange = { label = it },
+                        label = { Text("Label") }, singleLine = true, modifier = Modifier.fillMaxWidth()
                     )
                     OutlinedTextField(
-                        value = baseUrl,
-                        onValueChange = { baseUrl = it },
+                        value = baseUrl, onValueChange = { baseUrl = it },
                         label = { Text("Base URL (e.g. https://api.openai.com/v1)") },
-                        singleLine = true,
-                        modifier = Modifier.fillMaxWidth()
+                        singleLine = true, modifier = Modifier.fillMaxWidth()
                     )
                     OutlinedTextField(
-                        value = apiKey,
-                        onValueChange = { apiKey = it },
+                        value = apiKey, onValueChange = { apiKey = it },
                         label = { Text("API Key (stored encrypted)") },
                         singleLine = true,
                         visualTransformation = PasswordVisualTransformation(),
                         modifier = Modifier.fillMaxWidth()
                     )
                     OutlinedTextField(
-                        value = model,
-                        onValueChange = { model = it },
-                        label = { Text("Model ID") },
-                        singleLine = true,
-                        modifier = Modifier.fillMaxWidth()
+                        value = model, onValueChange = { model = it },
+                        label = { Text("Model ID") }, singleLine = true, modifier = Modifier.fillMaxWidth()
                     )
 
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -517,36 +710,30 @@ private fun ApiTab(storage: PikaStorage, apiClient: ApiClient) {
                                     feedback = res.exceptionOrNull()?.message ?: "Fetch failed"
                                 }
                             }
-                        }) { Text("Fetch Models") }
+                        }) { Text("Fetch") }
 
                         OutlinedButton(onClick = {
                             persistCurrentSlot()
-                            feedback = "Testing connection..."
+                            feedback = "Testing..."
                             scope.launch {
                                 val res = apiClient.testConnection(baseUrl, apiKey, model)
-                                feedback = if (res.isSuccess) {
-                                    "Connected: ${res.getOrThrow()}"
-                                } else {
-                                    res.exceptionOrNull()?.message ?: "Connect failed"
-                                }
+                                feedback = if (res.isSuccess) "Connected: ${res.getOrThrow()}"
+                                else res.exceptionOrNull()?.message ?: "Connect failed"
                             }
                         }) { Text("Connect") }
                     }
 
                     if (feedback.isNotBlank()) {
-                        Text(feedback, style = MaterialTheme.typography.bodySmall)
+                        Text(feedback, style = MaterialTheme.typography.bodySmall, color = AccentBlue)
                     }
 
                     if (fetchedModels.isNotEmpty()) {
-                        Text("Pick a model:", fontWeight = FontWeight.SemiBold)
+                        Text("Pick a model:", fontWeight = FontWeight.SemiBold, color = Color.White)
                         LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                             items(fetchedModels.take(30)) { m ->
                                 FilterChip(
                                     selected = model == m,
-                                    onClick = {
-                                        model = m
-                                        persistCurrentSlot()
-                                    },
+                                    onClick = { model = m; persistCurrentSlot() },
                                     label = { Text(m) }
                                 )
                             }
@@ -557,9 +744,9 @@ private fun ApiTab(storage: PikaStorage, apiClient: ApiClient) {
         }
 
         item {
-            Card(modifier = Modifier.fillMaxWidth()) {
+            PikaCard {
                 Row(
-                    modifier = Modifier.padding(14.dp).fillMaxWidth(),
+                    modifier = Modifier.fillMaxWidth(),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
@@ -568,9 +755,7 @@ private fun ApiTab(storage: PikaStorage, apiClient: ApiClient) {
                         onValueChange = {
                             val filtered = it.filter { ch -> ch.isDigit() }
                             budgetCapText = filtered
-                            filtered.toIntOrNull()?.let { cap ->
-                                if (cap >= 1) storage.dailyBudgetCap = cap
-                            }
+                            filtered.toIntOrNull()?.let { cap -> if (cap >= 1) storage.dailyBudgetCap = cap }
                         },
                         label = { Text("Daily API cap") },
                         singleLine = true,
@@ -606,51 +791,40 @@ private fun StyleTab(storage: PikaStorage) {
     }
     LaunchedEffect(Unit) { refresh() }
 
-    LazyColumn(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+    LazyColumn(verticalArrangement = Arrangement.spacedBy(12.dp)) {
         item {
-            Card(modifier = Modifier.fillMaxWidth()) {
-                Column(modifier = Modifier.padding(14.dp)) {
-                    Text("Reply Language Mode", fontWeight = FontWeight.SemiBold)
-                    LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        items(listOf("auto", "bn", "en", "banglish")) { mode ->
-                            FilterChip(
-                                selected = langMode == mode,
-                                onClick = {
-                                    langMode = mode
-                                    storage.replyLanguageMode = mode
-                                },
-                                label = { Text(mode) }
-                            )
-                        }
+            PikaCard {
+                Text("Reply Language Mode", fontWeight = FontWeight.SemiBold, color = Color.White)
+                LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    items(listOf("auto", "bn", "en", "banglish")) { mode ->
+                        FilterChip(
+                            selected = langMode == mode,
+                            onClick = { langMode = mode; storage.replyLanguageMode = mode },
+                            label = { Text(mode) }
+                        )
                     }
                 }
             }
         }
 
         item {
-            Card(modifier = Modifier.fillMaxWidth()) {
-                Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    Text("Add Style Example (${examples.size}/50)", fontWeight = FontWeight.SemiBold)
+            PikaCard {
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Text("Add Style Example (${examples.size}/50)", fontWeight = FontWeight.SemiBold, color = Color.White)
                     OutlinedTextField(
-                        value = sampleSender,
-                        onValueChange = { sampleSender = it },
-                        label = { Text("Context / recipient (optional)") },
-                        modifier = Modifier.fillMaxWidth()
+                        value = sampleSender, onValueChange = { sampleSender = it },
+                        label = { Text("Context / recipient (optional)") }, modifier = Modifier.fillMaxWidth()
                     )
                     OutlinedTextField(
-                        value = sampleText,
-                        onValueChange = { sampleText = it },
-                        label = { Text("Your past reply") },
-                        modifier = Modifier.fillMaxWidth()
+                        value = sampleText, onValueChange = { sampleText = it },
+                        label = { Text("Your past reply") }, modifier = Modifier.fillMaxWidth()
                     )
                     Button(onClick = {
                         if (sampleText.isNotBlank()) {
                             scope.launch {
                                 val detected = ActionGuard.detectScriptLanguage(sampleText)
                                 storage.addStyleExample(detected, sampleSender, sampleText)
-                                sampleText = ""
-                                sampleSender = ""
-                                refresh()
+                                sampleText = ""; sampleSender = ""; refresh()
                             }
                         }
                     }) { Text("Save Example") }
@@ -659,62 +833,51 @@ private fun StyleTab(storage: PikaStorage) {
         }
 
         item {
-            Card(modifier = Modifier.fillMaxWidth()) {
-                Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    Text("Add Per-Contact Note", fontWeight = FontWeight.SemiBold)
+            PikaCard {
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Text("Add Per-Contact Note", fontWeight = FontWeight.SemiBold, color = Color.White)
                     OutlinedTextField(
-                        value = contactName,
-                        onValueChange = { contactName = it },
-                        label = { Text("Contact name") },
-                        modifier = Modifier.fillMaxWidth()
+                        value = contactName, onValueChange = { contactName = it },
+                        label = { Text("Contact name") }, modifier = Modifier.fillMaxWidth()
                     )
                     OutlinedTextField(
-                        value = contactNote,
-                        onValueChange = { contactNote = it },
-                        label = { Text("Tone/relationship note") },
-                        modifier = Modifier.fillMaxWidth()
+                        value = contactNote, onValueChange = { contactNote = it },
+                        label = { Text("Tone / relationship note") }, modifier = Modifier.fillMaxWidth()
                     )
                     Button(onClick = {
                         if (contactName.isNotBlank() && contactNote.isNotBlank()) {
                             scope.launch {
                                 storage.saveContactNote(contactName, contactNote, langMode)
-                                contactName = ""
-                                contactNote = ""
-                                refresh()
+                                contactName = ""; contactNote = ""; refresh()
                             }
                         }
-                    }) { Text("Save Contact Note") }
+                    }) { Text("Save Note") }
                 }
             }
         }
 
         items(examples, key = { it.id }) { ex ->
-            Card(modifier = Modifier.fillMaxWidth()) {
+            PikaCard {
                 Row(
-                    modifier = Modifier.padding(10.dp).fillMaxWidth(),
+                    modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Column(modifier = Modifier.weight(1f)) {
-                        Text("[${ex.language}] ${ex.senderName}", style = MaterialTheme.typography.labelSmall)
-                        Text(ex.sampleText, style = MaterialTheme.typography.bodySmall)
+                        Text("[${ex.language}] ${ex.senderName}", style = MaterialTheme.typography.labelSmall, color = AccentBlue)
+                        Text(ex.sampleText, style = MaterialTheme.typography.bodySmall, color = Color.White)
                     }
-                    TextButton(onClick = {
-                        scope.launch {
-                            storage.deleteStyleExample(ex.id)
-                            refresh()
-                        }
-                    }) { Text("Del") }
+                    TextButton(onClick = { scope.launch { storage.deleteStyleExample(ex.id); refresh() } }) {
+                        Text("Del", color = AccentAmber)
+                    }
                 }
             }
         }
 
         items(notes, key = { it.contactKey }) { n ->
-            Card(modifier = Modifier.fillMaxWidth()) {
-                Column(modifier = Modifier.padding(10.dp)) {
-                    Text("${n.displayName} (${n.preferredLanguage})", fontWeight = FontWeight.SemiBold)
-                    Text(n.note, style = MaterialTheme.typography.bodySmall)
-                }
+            PikaCard {
+                Text("${n.displayName} (${n.preferredLanguage})", fontWeight = FontWeight.SemiBold, color = Color.White)
+                Text(n.note, style = MaterialTheme.typography.bodySmall, color = TextMuted)
             }
         }
     }
@@ -733,23 +896,22 @@ private fun SafetyTab(storage: PikaStorage) {
     var logs by remember { mutableStateOf<List<ActionLogEntity>>(emptyList()) }
     var savedMsg by remember { mutableStateOf("") }
 
-    fun refreshLogs() {
-        scope.launch { logs = storage.getRecentLogs(60) }
-    }
+    fun refreshLogs() { scope.launch { logs = storage.getRecentLogs(60) } }
     LaunchedEffect(Unit) { refreshLogs() }
 
-    LazyColumn(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+    LazyColumn(verticalArrangement = Arrangement.spacedBy(12.dp)) {
         item {
-            Card(modifier = Modifier.fillMaxWidth()) {
-                Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    Text("Wake Word & Enrollment", fontWeight = FontWeight.SemiBold)
+            PikaCard {
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Text("Wake Word & Calibration", fontWeight = FontWeight.SemiBold, color = Color.White)
                     OutlinedTextField(
                         value = wakeWord,
                         onValueChange = { wakeWord = it },
-                        label = { Text("Wake word") },
+                        label = { Text("Wake word (e.g. pika)") },
+                        singleLine = true,
                         modifier = Modifier.fillMaxWidth()
                     )
-                    Text("Sensitivity: ${(sensitivity * 100).toInt()}%")
+                    Text("Sensitivity: ${(sensitivity * 100).toInt()}%", color = TextMuted)
                     Slider(value = sensitivity, onValueChange = { sensitivity = it }, valueRange = 0.1f..1.0f)
                     ToggleRow("Speaker check (optional)", speakerCheck) { speakerCheck = it }
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -758,7 +920,7 @@ private fun SafetyTab(storage: PikaStorage) {
                                 enrollCount++
                                 storage.enrollmentSamples = enrollCount
                             }
-                        }) { Text("Record Sample ($enrollCount/10)") }
+                        }) { Text("Sample ($enrollCount/10)") }
                         Button(onClick = {
                             storage.wakeWord = wakeWord
                             storage.wakeSensitivity = sensitivity
@@ -766,7 +928,7 @@ private fun SafetyTab(storage: PikaStorage) {
                             context.startService(Intent(context, VoiceService::class.java).apply {
                                 action = VoiceService.ACTION_RELOAD_WAKE
                             })
-                            savedMsg = "Wake word updated."
+                            savedMsg = "Wake word updated to '${storage.wakeWord}'."
                         }) { Text("Save") }
                     }
                 }
@@ -774,27 +936,25 @@ private fun SafetyTab(storage: PikaStorage) {
         }
 
         item {
-            Card(modifier = Modifier.fillMaxWidth()) {
-                Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    Text("Lock Screen Secrets (Local Encrypted Only)", fontWeight = FontWeight.SemiBold)
+            PikaCard {
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Text("Lock Screen Secrets (Local Encrypted Only)", fontWeight = FontWeight.SemiBold, color = Color.White)
                     OutlinedTextField(
                         value = pin,
                         onValueChange = {
                             val clean = it.filter { c -> c.isDigit() }
-                            pin = clean
-                            storage.unlockPin = clean
+                            pin = clean; storage.unlockPin = clean
                         },
                         label = { Text("Device PIN (never sent to API)") },
+                        singleLine = true,
                         visualTransformation = PasswordVisualTransformation(),
                         modifier = Modifier.fillMaxWidth()
                     )
                     OutlinedTextField(
                         value = passphrase,
-                        onValueChange = {
-                            passphrase = it
-                            storage.unlockPassphrase = it
-                        },
+                        onValueChange = { passphrase = it; storage.unlockPassphrase = it },
                         label = { Text("Spoken unlock passphrase") },
+                        singleLine = true,
                         visualTransformation = PasswordVisualTransformation(),
                         modifier = Modifier.fillMaxWidth()
                     )
@@ -802,8 +962,8 @@ private fun SafetyTab(storage: PikaStorage) {
                         storage.unlockPin = pin
                         storage.unlockPassphrase = passphrase
                         savedMsg = "Unlock settings saved securely."
-                    }) { Text("Save Unlock Secrets") }
-                    if (savedMsg.isNotBlank()) Text(savedMsg, style = MaterialTheme.typography.bodySmall)
+                    }) { Text("Save Secrets") }
+                    if (savedMsg.isNotBlank()) Text(savedMsg, style = MaterialTheme.typography.bodySmall, color = AccentEmerald)
                 }
             }
         }
@@ -814,49 +974,62 @@ private fun SafetyTab(storage: PikaStorage) {
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Text("Action Log (${logs.size})", fontWeight = FontWeight.SemiBold)
-                TextButton(onClick = {
-                    scope.launch {
-                        storage.clearLogs()
-                        refreshLogs()
-                    }
-                }) { Text("Clear") }
+                Text("Action Log (${logs.size})", fontWeight = FontWeight.SemiBold, color = Color.White)
+                TextButton(onClick = { scope.launch { storage.clearLogs(); refreshLogs() } }) {
+                    Text("Clear", color = AccentAmber)
+                }
             }
         }
 
         items(logs, key = { it.id }) { log ->
-            Card(modifier = Modifier.fillMaxWidth()) {
-                Column(modifier = Modifier.padding(10.dp)) {
-                    val tag = when {
-                        log.blocked -> "BLOCKED"
-                        log.dryRun -> "DRY-RUN"
-                        else -> "OK"
-                    }
-                    Text("${log.category} [$tag]", style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.Bold)
-                    Text(log.detail, style = MaterialTheme.typography.bodySmall)
+            PikaCard {
+                val color = when {
+                    log.blocked -> AccentAmber
+                    log.dryRun -> AccentBlue
+                    else -> AccentEmerald
                 }
+                val tag = when {
+                    log.blocked -> "BLOCKED"
+                    log.dryRun -> "DRY-RUN"
+                    else -> "OK"
+                }
+                Text("${log.category} [$tag]", style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.Bold, color = color)
+                Text(log.detail, style = MaterialTheme.typography.bodySmall, color = Color.White)
             }
         }
     }
 }
 
 @Composable
-private fun HiOsTab() {
+private fun PhoneSetupTab() {
     val context = LocalContext.current
-    LazyColumn(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-        item {
-            Card(modifier = Modifier.fillMaxWidth()) {
-                Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text("Tecno Camon 16 (HiOS) Survival Guide", fontWeight = FontWeight.Bold)
-                    Text(
-                        "1. Disable Battery Optimization for Pika.\n" +
-                            "2. Enable Auto-start in Phone Master / HiOS App Management.\n" +
-                            "3. Lock Pika in the Recents screen so HiOS doesn't kill it.\n" +
-                            "4. Turn on Pika Screen Control in Accessibility.\n" +
-                            "5. Turn on Pika Notification Reader in Notification Access.",
-                        style = MaterialTheme.typography.bodyMedium
-                    )
+    val brand = Build.MANUFACTURER.lowercase(Locale.ROOT)
+    val oemTip = when {
+        brand.contains("tecno") || brand.contains("infinix") || brand.contains("itel") ->
+            "Detected HiOS/XOS: Open Phone Master → App Management → Auto-start Management → enable Pika, and lock Pika in Recents."
+        brand.contains("xiaomi") || brand.contains("redmi") || brand.contains("poco") ->
+            "Detected MIUI/HyperOS: App Info → Autostart ON, Battery Saver → No restrictions, and lock Pika in Recents."
+        brand.contains("samsung") ->
+            "Detected Samsung One UI: App Info → Battery → Unrestricted, and add Pika to Never sleeping apps."
+        brand.contains("oppo") || brand.contains("realme") || brand.contains("oneplus") ->
+            "Detected ColorOS/OxygenOS: App Info → Battery Usage → Allow background activity & Auto-launch."
+        brand.contains("vivo") ->
+            "Detected FuntouchOS: App Info → Battery → High background power consumption ON, and allow Autostart."
+        else ->
+            "Standard Android: Turn off Battery Optimization for Pika and enable Accessibility & Notification Access below."
+    }
 
+    LazyColumn(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        item {
+            PikaCard {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(
+                        "Universal Phone Setup (${Build.MANUFACTURER.uppercase(Locale.ROOT)} • Android ${Build.VERSION.RELEASE})",
+                        fontWeight = FontWeight.Bold,
+                        color = Color.White
+                    )
+                    Text(oemTip, style = MaterialTheme.typography.bodySmall, color = TextMuted)
+                    Spacer(Modifier.height(4.dp))
                     Button(
                         modifier = Modifier.fillMaxWidth(),
                         onClick = {
@@ -870,7 +1043,7 @@ private fun HiOsTab() {
                             }
                             context.startActivity(intent)
                         }
-                    ) { Text("Open Battery Optimization") }
+                    ) { Text("Disable Battery Optimization") }
 
                     OutlinedButton(
                         modifier = Modifier.fillMaxWidth(),
@@ -904,7 +1077,7 @@ private fun ToggleRow(label: String, checked: Boolean, onCheckedChange: (Boolean
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.SpaceBetween
     ) {
-        Text(label, modifier = Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium)
+        Text(label, modifier = Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium, color = Color.White)
         Switch(checked = checked, onCheckedChange = onCheckedChange)
     }
 }
