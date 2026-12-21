@@ -10,6 +10,7 @@ import android.os.Build
 import android.os.Bundle
 import android.os.PowerManager
 import android.provider.Settings
+import android.speech.tts.TextToSpeech
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
@@ -301,6 +302,8 @@ private fun HomeTab(storage: PikaStorage, onOpenApiTab: () -> Unit) {
     var voiceState by remember { mutableStateOf(VoiceService.voiceState) }
     var transcript by remember { mutableStateOf(VoiceService.lastTranscript) }
     var reply by remember { mutableStateOf(VoiceService.lastReply) }
+var lastWakeHeard by remember { mutableStateOf(VoiceService.lastWakeHeard) }
+var lastSttEngine by remember { mutableStateOf(VoiceService.lastSttEngine) }
     var modelReady by remember { mutableStateOf(isVoskModelPresent(context)) }
     var isDownloading by remember { mutableStateOf(VoiceService.isDownloadingModel) }
     var downloadPct by remember { mutableIntStateOf(VoiceService.modelDownloadProgress) }
@@ -351,6 +354,8 @@ private fun HomeTab(storage: PikaStorage, onOpenApiTab: () -> Unit) {
             voiceState = VoiceService.voiceState
             transcript = VoiceService.lastTranscript
             reply = VoiceService.lastReply
+            lastWakeHeard = VoiceService.lastWakeHeard
+            lastSttEngine = VoiceService.lastSttEngine
             isDownloading = VoiceService.isDownloadingModel
             downloadPct = VoiceService.modelDownloadProgress
             modelReady = isVoskModelPresent(context)
@@ -433,6 +438,21 @@ private fun HomeTab(storage: PikaStorage, onOpenApiTab: () -> Unit) {
                         text = "API calls today: $usage / ${storage.dailyBudgetCap}",
                         style = MaterialTheme.typography.bodySmall,
                         color = TextMuted
+                    )
+                    val micOk = voiceState == VoiceState.WAKE_LISTENING || voiceState == VoiceState.COMMAND_LISTENING
+                    val apiOk = configuredCount > 0
+                    val healthLabel = buildString {
+                        append(if (micOk && apiOk) "Ready" else "Setup")
+                        append(" • ")
+                        append(if (micOk) "Mic live" else "Mic idle")
+                        append(" • ")
+                        append(if (apiOk) "API ok" else "No API")
+                    }
+                    Text(
+                        text = healthLabel,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = if (micOk && apiOk) AccentEmerald else AccentAmber,
+                        fontWeight = FontWeight.SemiBold
                     )
                     Spacer(Modifier.height(12.dp))
                     Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -574,6 +594,10 @@ private fun HomeTab(storage: PikaStorage, onOpenApiTab: () -> Unit) {
                 Spacer(Modifier.height(8.dp))
                 Text("Last Reply", style = MaterialTheme.typography.labelMedium, color = AccentEmerald)
                 Text(reply.ifBlank { "—" }, color = Color.White)
+                if (lastWakeHeard.isNotBlank()) {
+                    Text("Wake Mic Heard: $lastWakeHeard", style = MaterialTheme.typography.bodySmall, color = AccentBlue)
+                }
+                Text("STT Engine: $lastSttEngine", style = MaterialTheme.typography.labelSmall, color = TextMuted)
             }
         }
     }
@@ -618,6 +642,11 @@ private fun ApiTab(storage: PikaStorage, apiClient: ApiClient) {
     var apiKey by remember(slotIndex) { mutableStateOf(storage.getApiSlot(slotIndex).apiKey) }
     var model by remember(slotIndex) { mutableStateOf(storage.getApiSlot(slotIndex).model) }
     var enabled by remember(slotIndex) { mutableStateOf(storage.getApiSlot(slotIndex).enabled) }
+    var whisperEnabled by remember { mutableStateOf(storage.whisperEnabled) }
+    var whisperBaseUrl by remember { mutableStateOf(storage.whisperBaseUrl.ifBlank { "https://api.groq.com/openai/v1" }) }
+    var whisperApiKey by remember { mutableStateOf(storage.whisperApiKey) }
+    var whisperModel by remember { mutableStateOf(storage.whisperModel.ifBlank { "whisper-large-v3-turbo" }) }
+    var whisperFeedback by remember { mutableStateOf("") }
 
     var fetchedModels by remember(slotIndex) { mutableStateOf<List<String>>(emptyList()) }
     var feedback by remember { mutableStateOf("") }
@@ -769,6 +798,63 @@ private fun ApiTab(storage: PikaStorage, apiClient: ApiClient) {
                 }
             }
         }
+
+        item {
+            PikaCard {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text("Groq / OpenAI Whisper STT (Optional)", fontWeight = FontWeight.SemiBold, color = Color.White)
+                    Text(
+                        "Faster Bangla, English & Banglish accuracy. Auto-falls back to Android STT.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = TextMuted
+                    )
+                    ToggleRow("Enable Whisper STT", whisperEnabled) {
+                        whisperEnabled = it
+                        storage.whisperEnabled = it
+                    }
+                    OutlinedTextField(
+                        value = whisperBaseUrl,
+                        onValueChange = { whisperBaseUrl = it },
+                        label = { Text("Base URL") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    OutlinedTextField(
+                        value = whisperApiKey,
+                        onValueChange = { whisperApiKey = it },
+                        label = { Text("API Key") },
+                        singleLine = true,
+                        visualTransformation = PasswordVisualTransformation(),
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    OutlinedTextField(
+                        value = whisperModel,
+                        onValueChange = { whisperModel = it },
+                        label = { Text("Model") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Button(onClick = {
+                            storage.whisperEnabled = whisperEnabled
+                            storage.whisperBaseUrl = whisperBaseUrl
+                            storage.whisperApiKey = whisperApiKey
+                            storage.whisperModel = whisperModel
+                            whisperFeedback = "Saved Whisper settings."
+                        }) { Text("Save Whisper") }
+                        OutlinedButton(onClick = {
+                            scope.launch {
+                                whisperFeedback = apiClient.testWhisperConnection(whisperBaseUrl, whisperApiKey, whisperModel)
+                                    .fold({ it }, { "Failed: ${it.message}" })
+                            }
+                        }) { Text("Test Whisper") }
+                    }
+                    if (whisperFeedback.isNotBlank()) {
+                        Text(whisperFeedback, style = MaterialTheme.typography.bodySmall, color = AccentBlue)
+                    }
+                }
+            }
+        }
     }
 }
 
@@ -895,9 +981,15 @@ private fun SafetyTab(storage: PikaStorage) {
     var passphrase by remember { mutableStateOf(storage.unlockPassphrase) }
     var logs by remember { mutableStateOf<List<ActionLogEntity>>(emptyList()) }
     var savedMsg by remember { mutableStateOf("") }
+    val v2Prefs = remember { context.getSharedPreferences(VoiceService.V2_PREFS, Context.MODE_PRIVATE) }
+    var bubbleEnabled by remember { mutableStateOf(v2Prefs.getBoolean(VoiceService.KEY_BUBBLE_ENABLED, true)) }
+    var lowBatteryGuard by remember { mutableStateOf(storage.lowBatteryGuard) }
+    var ttsRate by remember { mutableFloatStateOf(v2Prefs.getFloat(VoiceService.KEY_TTS_RATE, 1.10f)) }
+    var macros by remember { mutableStateOf<List<MacroEntity>>(emptyList()) }
 
     fun refreshLogs() { scope.launch { logs = storage.getRecentLogs(60) } }
     LaunchedEffect(Unit) { refreshLogs() }
+    LaunchedEffect(Unit) { macros = storage.getAllMacros() }
 
     LazyColumn(verticalArrangement = Arrangement.spacedBy(12.dp)) {
         item {
@@ -964,6 +1056,84 @@ private fun SafetyTab(storage: PikaStorage) {
                         savedMsg = "Unlock settings saved securely."
                     }) { Text("Save Secrets") }
                     if (savedMsg.isNotBlank()) Text(savedMsg, style = MaterialTheme.typography.bodySmall, color = AccentEmerald)
+                }
+            }
+        }
+
+        item {
+            PikaCard {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text("Pika v2 Controls", fontWeight = FontWeight.SemiBold, color = Color.White)
+                    ToggleRow("Floating Pika Bubble", bubbleEnabled) {
+                        bubbleEnabled = it
+                        v2Prefs.edit().putBoolean(VoiceService.KEY_BUBBLE_ENABLED, it).apply()
+                        try {
+                            context.startService(Intent(context, VoiceService::class.java).apply {
+                                action = VoiceService.ACTION_UPDATE_BUBBLE
+                            })
+                        } catch (_: Exception) {}
+                    }
+                    if (!Settings.canDrawOverlays(context)) {
+                        OutlinedButton(onClick = {
+                            context.startActivity(
+                                Intent(
+                                    Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
+                                    Uri.parse("package:${context.packageName}")
+                                )
+                            )
+                        }) { Text("Grant Overlay Permission") }
+                    }
+                    ToggleRow("Low-Battery Guard (<15%)", lowBatteryGuard) {
+                        lowBatteryGuard = it
+                        storage.lowBatteryGuard = it
+                    }
+                    Text(
+                        "Speech Speed: ${String.format(Locale.US, "%.2fx", ttsRate)}",
+                        color = TextMuted
+                    )
+                    Slider(
+                        value = ttsRate,
+                        onValueChange = { ttsRate = it },
+                        valueRange = 0.7f..1.5f,
+                        onValueChangeFinished = {
+                            v2Prefs.edit().putFloat(VoiceService.KEY_TTS_RATE, ttsRate).apply()
+                            try {
+                                context.startService(Intent(context, VoiceService::class.java).apply {
+                                    action = VoiceService.ACTION_APPLY_TTS
+                                })
+                            } catch (_: Exception) {}
+                        }
+                    )
+                    OutlinedButton(onClick = {
+                        try {
+                            context.startActivity(Intent(TextToSpeech.Engine.ACTION_INSTALL_TTS_DATA))
+                        } catch (_: Exception) {}
+                    }) { Text("Install / Update Bangla Voice (bn-BD)") }
+                }
+            }
+        }
+
+        item {
+            Text("Saved Shortcuts (${macros.size})", fontWeight = FontWeight.SemiBold, color = Color.White)
+        }
+
+        items(macros, key = { it.normalizedCommand }) { macro ->
+            PikaCard {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(macro.normalizedCommand, style = MaterialTheme.typography.bodySmall, color = Color.White)
+                        Text("Used ${macro.successCount}x", style = MaterialTheme.typography.labelSmall, color = TextMuted)
+                    }
+                    TextButton(onClick = {
+                        scope.launch {
+                            storage.deleteMacro(macro.normalizedCommand)
+                            macros = storage.getAllMacros()
+                        }
+                    }) { Text("Delete", color = AccentAmber) }
                 }
             }
         }
