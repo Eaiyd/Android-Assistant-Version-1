@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">Pika</string>
+    <string name="accessibility_service_label">Pika Screen Control</string>
+    <string name="accessibility_service_description">Allows Pika to read screen structure and perform tap, swipe, scroll, and typing actions requested by voice.</string>
+    <string name="notification_service_label">Pika Notification Reader</string>
+</resources>
