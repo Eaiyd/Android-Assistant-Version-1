@@ -1,0 +1,40 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <!-- Outer subtle glow ring -->
+    <path
+        android:pathData="M54,22 A32,32 0 1,0 54,86 A32,32 0 1,0 54,22 Z"
+        android:strokeWidth="2.5"
+        android:strokeColor="#38BDF8"
+        android:strokeAlpha="0.45"
+        android:fillColor="#00000000" />
+    <!-- Central circular core -->
+    <path
+        android:pathData="M54,30 A24,24 0 1,0 54,78 A24,24 0 1,0 54,30 Z"
+        android:fillColor="#2563EB" />
+    <!-- Left voice wave bar -->
+    <path
+        android:pathData="M42,48 L42,60"
+        android:strokeWidth="4.5"
+        android:strokeLineCap="round"
+        android:strokeColor="#E0F2FE" />
+    <!-- Center tall voice wave bar -->
+    <path
+        android:pathData="M54,39 L54,69"
+        android:strokeWidth="5"
+        android:strokeLineCap="round"
+        android:strokeColor="#FFFFFF" />
+    <!-- Right voice wave bar -->
+    <path
+        android:pathData="M66,48 L66,60"
+        android:strokeWidth="4.5"
+        android:strokeLineCap="round"
+        android:strokeColor="#E0F2FE" />
+    <!-- Electric spark accent top-right -->
+    <path
+        android:pathData="M73,30 L75,35 L80,37 L75,39 L73,44 L71,39 L66,37 L71,35 Z"
+        android:fillColor="#FACC15" />
+</vector>
