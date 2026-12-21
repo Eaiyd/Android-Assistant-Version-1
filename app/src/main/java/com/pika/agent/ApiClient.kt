@@ -15,9 +15,12 @@ import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.put
 import okhttp3.ConnectionPool
 import okhttp3.MediaType.Companion.toMediaType
+import okhttp3.MultipartBody
 import okhttp3.OkHttpClient
 import okhttp3.Request
+import okhttp3.RequestBody.Companion.asRequestBody
 import okhttp3.RequestBody.Companion.toRequestBody
+import java.io.File
 import java.io.IOException
 import java.util.concurrent.TimeUnit
 
@@ -31,13 +34,14 @@ data class ChatCompletionResult(
 class ApiClient(private val storage: PikaStorage) {
     private val json = Json { ignoreUnknownKeys = true; isLenient = true }
     private val jsonMediaType = "application/json; charset=utf-8".toMediaType()
+    private val wavMediaType = "audio/wav".toMediaType()
 
     private val httpClient: OkHttpClient = OkHttpClient.Builder()
         .connectionPool(ConnectionPool(5, 5, TimeUnit.MINUTES))
         .retryOnConnectionFailure(true)
         .connectTimeout(12, TimeUnit.SECONDS)
         .readTimeout(25, TimeUnit.SECONDS)
-        .writeTimeout(12, TimeUnit.SECONDS)
+        .writeTimeout(15, TimeUnit.SECONDS)
         .build()
 
     private fun normalizeBaseUrl(raw: String): String =
@@ -125,12 +129,82 @@ class ApiClient(private val storage: PikaStorage) {
             }
         }
 
+    suspend fun testWhisperConnection(baseUrl: String, apiKey: String, model: String): Result<String> =
+        withContext(Dispatchers.IO) {
+            val modelsRes = fetchModels(baseUrl, apiKey)
+            if (modelsRes.isFailure) {
+                return@withContext Result.failure(modelsRes.exceptionOrNull() ?: IOException("Whisper check failed"))
+            }
+            val list = modelsRes.getOrThrow()
+            val target = model.trim()
+            if (list.any { it.equals(target, ignoreCase = true) }) {
+                Result.success("Whisper OK ($target ready)")
+            } else {
+                Result.success("Key OK (${list.size} models found; verify '$target')")
+            }
+        }
+
+    suspend fun transcribeAudio(audioFile: File, languageHint: String? = null): Result<String> =
+        withContext(Dispatchers.IO) {
+            if (!storage.isWhisperReady()) {
+                return@withContext Result.failure(IllegalStateException("Whisper STT not configured."))
+            }
+            if (!audioFile.exists() || audioFile.length() < 1024L) {
+                return@withContext Result.failure(IllegalArgumentException("Audio clip too short."))
+            }
+            val cleanBase = normalizeBaseUrl(storage.whisperBaseUrl)
+            val multipart = MultipartBody.Builder()
+                .setType(MultipartBody.FORM)
+                .addFormDataPart(
+                    "file",
+                    audioFile.name,
+                    audioFile.asRequestBody(wavMediaType)
+                )
+                .addFormDataPart("model", storage.whisperModel.trim())
+                .addFormDataPart("response_format", "json")
+                .apply {
+                    if (!languageHint.isNullOrBlank() && languageHint != "auto") {
+                        addFormDataPart("language", languageHint.trim())
+                    }
+                }
+                .build()
+
+            val request = Request.Builder()
+                .url("$cleanBase/audio/transcriptions")
+                .post(multipart)
+                .header("Authorization", "Bearer ${storage.whisperApiKey.trim()}")
+                .build()
+
+            try {
+                httpClient.newCall(request).execute().use { response ->
+                    val body = response.body?.string().orEmpty()
+                    if (!response.isSuccessful) {
+                        return@withContext Result.failure(
+                            IOException("Whisper HTTP ${response.code}: ${body.take(200)}")
+                        )
+                    }
+                    val root = json.parseToJsonElement(body).jsonObject
+                    val text = root["text"]?.jsonPrimitive?.contentOrNull.orEmpty().trim()
+                    if (text.isEmpty()) {
+                        Result.failure(IOException("Whisper returned empty text."))
+                    } else {
+                        Log.d(TAG, "Whisper transcribed (${audioFile.length()} bytes): $text")
+                        Result.success(text)
+                    }
+                }
+            } catch (e: Exception) {
+                Log.e(TAG, "transcribeAudio failed", e)
+                Result.failure(e)
+            }
+        }
+
     suspend fun chatComplete(
         systemPrompt: String,
         userPrompt: String,
         imageBase64: String? = null,
         toolsJson: JsonArray? = null,
-        forceJsonOutput: Boolean = true
+        forceJsonOutput: Boolean = true,
+        maxTokens: Int = 220
     ): Result<ChatCompletionResult> = withContext(Dispatchers.IO) {
         if (!storage.canSpendApiCall()) {
             return@withContext Result.failure(
@@ -155,7 +229,8 @@ class ApiClient(private val storage: PikaStorage) {
                 userPrompt = userPrompt,
                 imageBase64 = imageBase64,
                 toolsJson = toolsJson,
-                forceJsonOutput = forceJsonOutput
+                forceJsonOutput = forceJsonOutput,
+                maxTokens = maxTokens
             )
             if (result.isSuccess) {
                 storage.incrementDailyApiUsage()
@@ -183,7 +258,8 @@ class ApiClient(private val storage: PikaStorage) {
         userPrompt: String,
         imageBase64: String?,
         toolsJson: JsonArray?,
-        forceJsonOutput: Boolean
+        forceJsonOutput: Boolean,
+        maxTokens: Int
     ): Result<ChatCompletionResult> {
         val cleanBase = normalizeBaseUrl(slot.baseUrl)
         val userContentElement = if (imageBase64.isNullOrBlank()) {
@@ -211,8 +287,8 @@ class ApiClient(private val storage: PikaStorage) {
 
         val payload = buildJsonObject {
             put("model", slot.model)
-            put("temperature", 0.1)
-            put("max_tokens", 220)
+            put("temperature", if (maxTokens > 300) 0.35 else 0.1)
+            put("max_tokens", maxTokens.coerceIn(64, 1024))
             put("messages", buildJsonArray {
                 add(buildJsonObject {
                     put("role", "system")
