@@ -9,6 +9,8 @@ import android.app.Service
 import android.content.Context
 import android.content.Intent
 import android.content.pm.ServiceInfo
+import android.media.AudioManager
+import android.media.ToneGenerator
 import android.os.Build
 import android.os.Bundle
 import android.os.Handler
@@ -68,6 +70,20 @@ class VoiceService : Service(), TextToSpeech.OnInitListener, VoskRecognitionList
     private var isListeningCommand = false
     private var commandDispatchedThisTurn = false
     private var useBanglaNext = false
+    private var lastWakeTriggerMs = 0L
+
+    private val watchdogRunnable = Runnable {
+        if (isListeningCommand && !commandDispatchedThisTurn) {
+            Log.d(TAG, "Watchdog: command listening timed out; resuming wake word")
+            mainHandler.post {
+                try {
+                    speechRecognizer?.cancel()
+                } catch (_: Exception) {
+                }
+                resumeVoskWakeWord()
+            }
+        }
+    }
 
     override fun onCreate() {
         super.onCreate()
@@ -118,6 +134,7 @@ class VoiceService : Service(), TextToSpeech.OnInitListener, VoskRecognitionList
 
     override fun onDestroy() {
         super.onDestroy()
+        mainHandler.removeCallbacks(watchdogRunnable)
         NotificationService.onNewMessage = null
         stopVosk()
         mainHandler.post {
@@ -132,6 +149,18 @@ class VoiceService : Service(), TextToSpeech.OnInitListener, VoskRecognitionList
         voiceState = VoiceState.STOPPED
         statusText = "Stopped"
         Log.d(TAG, "VoiceService destroyed")
+    }
+
+    private fun playWakeChirp() {
+        try {
+            val tone = ToneGenerator(AudioManager.STREAM_NOTIFICATION, 80)
+            tone.startTone(ToneGenerator.TONE_PROP_BEEP, 120)
+            mainHandler.postDelayed({
+                try { tone.release() } catch (_: Exception) {}
+            }, 250L)
+        } catch (e: Exception) {
+            Log.e(TAG, "Wake chirp failed", e)
+        }
     }
 
     private fun acquirePartialWakeLock() {
@@ -339,6 +368,52 @@ class VoiceService : Service(), TextToSpeech.OnInitListener, VoskRecognitionList
         }
     }
 
+    private fun buildWakePhrases(): List<String> {
+        val custom = storage.wakeWord.trim().lowercase(Locale.ROOT)
+        val base = linkedSetOf(
+            "peak",
+            "peek",
+            "pick",
+            "picker",
+            "peter",
+            "speaker",
+            "hey peak",
+            "hey peek",
+            "hey peter",
+            "hey speaker",
+            "ok peak",
+            "assistant",
+            "hello",
+            "stop"
+        )
+        if (custom.isNotEmpty()) {
+            base.add(custom)
+            base.add("hey $custom")
+        }
+        return base.toList()
+    }
+
+    private fun matchesWakeWord(text: String): Boolean {
+        val clean = text.trim().lowercase(Locale.ROOT)
+        if (clean.isEmpty() || clean == "[unk]") return false
+        val custom = storage.wakeWord.trim().lowercase(Locale.ROOT)
+        val aliases = listOf(
+            custom,
+            "pika",
+            "pico",
+            "peak",
+            "peek",
+            "picker",
+            "peeker",
+            "pick",
+            "peter",
+            "speaker",
+            "assistant",
+            "peacock"
+        ).filter { it.isNotEmpty() }
+        return aliases.any { clean.contains(it) }
+    }
+
     private fun initVoskWakeWord() {
         stopVosk()
         val modelDir = getVoskModelDir()
@@ -346,17 +421,19 @@ class VoiceService : Service(), TextToSpeech.OnInitListener, VoskRecognitionList
             modelInstalled = false
             voiceState = VoiceState.READY_NO_MODEL
             statusText = "Download wake model once for hands-free '${storage.wakeWord}'"
-            updateNotification("Tap Download Wake Model for hands-free mode")
+            updateNotification("Tap Get Wake Model for hands-free mode")
             return
         }
         modelInstalled = true
         serviceScope.launch(Dispatchers.IO) {
             try {
-                voskModel = Model(modelDir.absolutePath)
+                if (voskModel == null) {
+                    voskModel = Model(modelDir.absolutePath)
+                }
                 startVoskRecognizer()
                 voiceState = VoiceState.WAKE_LISTENING
-                statusText = "Hands-free active — say '${storage.wakeWord}'"
-                updateNotification("Listening for '${storage.wakeWord}' (screen on/off)")
+                statusText = "Listening for '${storage.wakeWord}' (or 'peak'/'hey peter')"
+                updateNotification("Hands-free active — say '${storage.wakeWord}' or 'peak'")
             } catch (e: Exception) {
                 Log.e(TAG, "Failed to initialize Vosk model", e)
                 voiceState = VoiceState.READY_NO_MODEL
@@ -368,12 +445,15 @@ class VoiceService : Service(), TextToSpeech.OnInitListener, VoskRecognitionList
     private fun startVoskRecognizer() {
         val model = voskModel ?: return
         try {
-            val wake = storage.wakeWord
-            val grammar = "[\"$wake\", \"hey $wake\", \"stop\", \"[unk]\"]"
-            val recognizer = Recognizer(model, 16000.0f, grammar)
+            // IMPORTANT: vosk-model-small-en-us-0.15 does NOT contain the OOV word "pika" in its vocabulary.
+            // Using phonetically similar IN-VOCABULARY words ensures Vosk actually triggers reliably!
+            val phrases = buildWakePhrases() + "[unk]"
+            val grammarJson = phrases.joinToString(prefix = "[", postfix = "]") { "\"$it\"" }
+            val recognizer = Recognizer(model, 16000.0f, grammarJson)
             voskService = SpeechService(recognizer, 16000.0f).also {
                 it.startListening(this)
             }
+            Log.d(TAG, "Vosk started with grammar=$grammarJson")
         } catch (e: Exception) {
             Log.e(TAG, "Failed to start Vosk SpeechService", e)
         }
@@ -390,13 +470,14 @@ class VoiceService : Service(), TextToSpeech.OnInitListener, VoskRecognitionList
     }
 
     private fun resumeVoskWakeWord() {
+        mainHandler.removeCallbacks(watchdogRunnable)
         isListeningCommand = false
         commandDispatchedThisTurn = false
         if (voskModel != null && voskService == null) {
             serviceScope.launch(Dispatchers.IO) { startVoskRecognizer() }
             voiceState = VoiceState.WAKE_LISTENING
-            statusText = "Hands-free active — say '${storage.wakeWord}'"
-            updateNotification("Listening for '${storage.wakeWord}' (screen on/off)")
+            statusText = "Listening for '${storage.wakeWord}' (or 'peak')"
+            updateNotification("Hands-free active — say '${storage.wakeWord}' or 'peak'")
         } else if (voskModel == null) {
             voiceState = VoiceState.READY_NO_MODEL
         }
@@ -408,10 +489,16 @@ class VoiceService : Service(), TextToSpeech.OnInitListener, VoskRecognitionList
             val obj = JSONObject(hypothesisJson)
             val text = obj.optString("text").ifBlank { obj.optString("partial") }
                 .trim().lowercase(Locale.ROOT)
-            val wake = storage.wakeWord
-            if (text.contains(wake)) {
-                Log.d(TAG, "Wake word detected: $text")
-                // Wake screen immediately if phone is locked so user gets instant visual response!
+            if (text.isNotEmpty() && text != "[unk]") {
+                lastWakeHeard = text
+            }
+            val now = System.currentTimeMillis()
+            if (now - lastWakeTriggerMs < 1500L) return
+
+            if (matchesWakeWord(text)) {
+                lastWakeTriggerMs = now
+                Log.d(TAG, "Wake word detected from '$text'")
+                playWakeChirp()
                 val km = getSystemService(Context.KEYGUARD_SERVICE) as KeyguardManager
                 if (km.isKeyguardLocked) {
                     UnlockManager.wakeScreen(this)
@@ -440,6 +527,7 @@ class VoiceService : Service(), TextToSpeech.OnInitListener, VoskRecognitionList
 
     private fun dispatchSpokenCommand(spoken: String) {
         if (commandDispatchedThisTurn || spoken.isBlank()) return
+        mainHandler.removeCallbacks(watchdogRunnable)
         commandDispatchedThisTurn = true
         lastTranscript = spoken
         voiceState = VoiceState.THINKING
@@ -447,11 +535,17 @@ class VoiceService : Service(), TextToSpeech.OnInitListener, VoskRecognitionList
         updateNotification("Running: $spoken")
 
         serviceScope.launch {
-            val reply = orchestrator.handleCommand(spoken) { midMsg ->
-                speak(midMsg, resumeWakeAfter = false)
+            try {
+                val reply = orchestrator.handleCommand(spoken) { midMsg ->
+                    speak(midMsg, resumeWakeAfter = false)
+                }
+                lastReply = reply
+                speak(reply, resumeWakeAfter = true)
+            } catch (e: Exception) {
+                Log.e(TAG, "Command failed", e)
+                lastReply = e.message ?: "Error running command."
+                speak(lastReply, resumeWakeAfter = true)
             }
-            lastReply = reply
-            speak(reply, resumeWakeAfter = true)
         }
     }
 
@@ -463,6 +557,9 @@ class VoiceService : Service(), TextToSpeech.OnInitListener, VoskRecognitionList
         voiceState = VoiceState.COMMAND_LISTENING
         statusText = "Listening..."
         updateNotification("Listening to your command...")
+
+        mainHandler.removeCallbacks(watchdogRunnable)
+        mainHandler.postDelayed(watchdogRunnable, 10000L)
 
         if (!SpeechRecognizer.isRecognitionAvailable(this)) {
             speak("Speech recognizer is not available on this phone.", resumeWakeAfter = true)
@@ -485,7 +582,6 @@ class VoiceService : Service(), TextToSpeech.OnInitListener, VoskRecognitionList
                         ?.firstOrNull().orEmpty().trim()
                     if (partial.isNotEmpty()) {
                         lastTranscript = partial
-                        // Instant 0-latency execution for known local commands!
                         if (orchestrator.canExecuteFastLocal(partial)) {
                             cancel()
                             dispatchSpokenCommand(partial)
@@ -524,7 +620,6 @@ class VoiceService : Service(), TextToSpeech.OnInitListener, VoskRecognitionList
             putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
             putExtra(RecognizerIntent.EXTRA_LANGUAGE, lang)
             putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true)
-            // Tighter silence thresholds eliminate the 2–3 second end-of-speech delay.
             putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_COMPLETE_SILENCE_LENGTH_MILLIS, 700L)
             putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_POSSIBLY_COMPLETE_SILENCE_LENGTH_MILLIS, 600L)
             putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_MINIMUM_LENGTH_MILLIS, 500L)
@@ -547,7 +642,10 @@ class VoiceService : Service(), TextToSpeech.OnInitListener, VoskRecognitionList
             val isBangla = text.any { it in '\u0980'..'\u09FF' }
             tts?.language = if (isBangla) Locale("bn", "BD") else Locale.US
             val utteranceId = if (resumeWakeAfter) UTTERANCE_RESUME_WAKE else "pika_mid"
-            tts?.speak(text, TextToSpeech.QUEUE_FLUSH, null, utteranceId)
+            val result = tts?.speak(text, TextToSpeech.QUEUE_FLUSH, null, utteranceId)
+            if (result != TextToSpeech.SUCCESS && resumeWakeAfter) {
+                resumeVoskWakeWord()
+            }
         }
     }
 
@@ -572,6 +670,9 @@ class VoiceService : Service(), TextToSpeech.OnInitListener, VoskRecognitionList
 
         @Volatile
         var statusText: String = "Stopped"
+
+        @Volatile
+        var lastWakeHeard: String = ""
 
         @Volatile
         var lastTranscript: String = ""
