@@ -13,6 +13,7 @@ import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.put
+import okhttp3.ConnectionPool
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.Request
@@ -32,9 +33,11 @@ class ApiClient(private val storage: PikaStorage) {
     private val jsonMediaType = "application/json; charset=utf-8".toMediaType()
 
     private val httpClient: OkHttpClient = OkHttpClient.Builder()
-        .connectTimeout(20, TimeUnit.SECONDS)
-        .readTimeout(45, TimeUnit.SECONDS)
-        .writeTimeout(20, TimeUnit.SECONDS)
+        .connectionPool(ConnectionPool(5, 5, TimeUnit.MINUTES))
+        .retryOnConnectionFailure(true)
+        .connectTimeout(12, TimeUnit.SECONDS)
+        .readTimeout(25, TimeUnit.SECONDS)
+        .writeTimeout(12, TimeUnit.SECONDS)
         .build()
 
     private fun normalizeBaseUrl(raw: String): String =
@@ -140,7 +143,7 @@ class ApiClient(private val storage: PikaStorage) {
         }
         if (candidates.isEmpty()) {
             return@withContext Result.failure(
-                IllegalStateException("No configured API slot. Add one in Settings.")
+                IllegalStateException("No configured API slot. Add one in API tab.")
             )
         }
 
@@ -208,7 +211,8 @@ class ApiClient(private val storage: PikaStorage) {
 
         val payload = buildJsonObject {
             put("model", slot.model)
-            put("temperature", 0.2)
+            put("temperature", 0.1)
+            put("max_tokens", 220)
             put("messages", buildJsonArray {
                 add(buildJsonObject {
                     put("role", "system")
