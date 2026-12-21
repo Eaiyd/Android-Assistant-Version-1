@@ -148,69 +148,85 @@ abstract class PikaDatabase : RoomDatabase() {
 class PikaStorage(context: Context) {
     private val appContext = context.applicationContext
     private val db: PikaDatabase = PikaDatabase.getInstance(appContext)
-    private val prefs: SharedPreferences = createEncryptedPrefs(appContext)
+    private val prefs: SharedPreferences = SharedPrefsHolder.get(appContext)
 
-    private fun createEncryptedPrefs(context: Context): SharedPreferences {
-        return try {
-            val masterKey = MasterKey.Builder(context)
-                .setKeyScheme(MasterKey.KeyScheme.AES256_GCM)
-                .build()
-            EncryptedSharedPreferences.create(
-                context,
-                PREFS_NAME,
-                masterKey,
-                EncryptedSharedPreferences.PrefKeyEncryptionScheme.AES256_SIV,
-                EncryptedSharedPreferences.PrefValueEncryptionScheme.AES256_GCM
-            )
-        } catch (e: Exception) {
-            Log.e(TAG, "EncryptedSharedPreferences fallback triggered", e)
-            context.getSharedPreferences(PREFS_FALLBACK_NAME, Context.MODE_PRIVATE)
+    var lastSelectedSlot: Int
+        get() = prefs.getInt(KEY_LAST_SLOT, 0).coerceIn(0, MAX_SLOTS - 1)
+        set(value) {
+            prefs.edit().putInt(KEY_LAST_SLOT, value.coerceIn(0, MAX_SLOTS - 1)).commit()
         }
-    }
 
     var wakeWord: String
         get() = prefs.getString(KEY_WAKE_WORD, "pika")?.trim()?.lowercase(Locale.ROOT).orEmpty().ifEmpty { "pika" }
-        set(value) { prefs.edit().putString(KEY_WAKE_WORD, value.trim().lowercase(Locale.ROOT)).apply() }
+        set(value) {
+            prefs.edit().putString(KEY_WAKE_WORD, value.trim().lowercase(Locale.ROOT)).commit()
+        }
 
     var wakeSensitivity: Float
         get() = prefs.getFloat(KEY_WAKE_SENSITIVITY, 0.7f)
-        set(value) { prefs.edit().putFloat(KEY_WAKE_SENSITIVITY, value.coerceIn(0.1f, 1.0f)).apply() }
+        set(value) {
+            prefs.edit().putFloat(KEY_WAKE_SENSITIVITY, value.coerceIn(0.1f, 1.0f)).commit()
+        }
 
     var enrollmentSamples: Int
         get() = prefs.getInt(KEY_ENROLL_SAMPLES, 0)
-        set(value) { prefs.edit().putInt(KEY_ENROLL_SAMPLES, value.coerceIn(0, 10)).apply() }
+        set(value) {
+            prefs.edit().putInt(KEY_ENROLL_SAMPLES, value.coerceIn(0, 10)).commit()
+        }
 
     var speakerCheckEnabled: Boolean
         get() = prefs.getBoolean(KEY_SPEAKER_CHECK, false)
-        set(value) { prefs.edit().putBoolean(KEY_SPEAKER_CHECK, value).apply() }
+        set(value) {
+            prefs.edit().putBoolean(KEY_SPEAKER_CHECK, value).commit()
+        }
 
     var draftMode: Boolean
         get() = prefs.getBoolean(KEY_DRAFT_MODE, true)
-        set(value) { prefs.edit().putBoolean(KEY_DRAFT_MODE, value).apply() }
+        set(value) {
+            prefs.edit().putBoolean(KEY_DRAFT_MODE, value).commit()
+        }
 
     var dryRunMode: Boolean
         get() = prefs.getBoolean(KEY_DRY_RUN, false)
-        set(value) { prefs.edit().putBoolean(KEY_DRY_RUN, value).apply() }
+        set(value) {
+            prefs.edit().putBoolean(KEY_DRY_RUN, value).commit()
+        }
 
     var dailyBudgetCap: Int
         get() = prefs.getInt(KEY_DAILY_BUDGET, 50)
-        set(value) { prefs.edit().putInt(KEY_DAILY_BUDGET, value.coerceAtLeast(1)).apply() }
+        set(value) {
+            prefs.edit().putInt(KEY_DAILY_BUDGET, value.coerceAtLeast(1)).commit()
+        }
 
     var unlockPin: String
         get() = prefs.getString(KEY_UNLOCK_PIN, "").orEmpty()
-        set(value) { prefs.edit().putString(KEY_UNLOCK_PIN, value.filter { it.isDigit() }).apply() }
+        set(value) {
+            prefs.edit().putString(KEY_UNLOCK_PIN, value.filter { it.isDigit() }).commit()
+        }
 
     var unlockPassphrase: String
         get() = prefs.getString(KEY_UNLOCK_PASSPHRASE, "").orEmpty()
-        set(value) { prefs.edit().putString(KEY_UNLOCK_PASSPHRASE, value.trim()).apply() }
+        set(value) {
+            prefs.edit().putString(KEY_UNLOCK_PASSPHRASE, value.trim()).commit()
+        }
 
     var replyLanguageMode: String
         get() = prefs.getString(KEY_REPLY_LANG, "auto").orEmpty()
-        set(value) { prefs.edit().putString(KEY_REPLY_LANG, value).apply() }
+        set(value) {
+            prefs.edit().putString(KEY_REPLY_LANG, value).commit()
+        }
 
     var readNotificationsAloud: Boolean
         get() = prefs.getBoolean(KEY_READ_NOTIFS, true)
-        set(value) { prefs.edit().putBoolean(KEY_READ_NOTIFS, value).apply() }
+        set(value) {
+            prefs.edit().putBoolean(KEY_READ_NOTIFS, value).commit()
+        }
+
+    var hasRequestedInitialPermissions: Boolean
+        get() = prefs.getBoolean(KEY_INIT_PERMS_REQUESTED, false)
+        set(value) {
+            prefs.edit().putBoolean(KEY_INIT_PERMS_REQUESTED, value).commit()
+        }
 
     fun getApiSlot(index: Int): ApiSlot {
         val safeIdx = index.coerceIn(0, MAX_SLOTS - 1)
@@ -226,15 +242,23 @@ class PikaStorage(context: Context) {
 
     fun getAllApiSlots(): List<ApiSlot> = (0 until MAX_SLOTS).map { getApiSlot(it) }
 
-    fun saveApiSlot(slot: ApiSlot) {
+    fun getConfiguredSlotCount(): Int = getAllApiSlots().count {
+        it.enabled && it.baseUrl.isNotBlank() && it.apiKey.isNotBlank() && it.model.isNotBlank()
+    }
+
+    fun hasConfiguredApiSlot(): Boolean = getConfiguredSlotCount() > 0
+
+    fun saveApiSlot(slot: ApiSlot): Boolean {
         val safeIdx = slot.index.coerceIn(0, MAX_SLOTS - 1)
-        prefs.edit()
+        val ok = prefs.edit()
             .putString("slot_${safeIdx}_label", slot.label.trim().ifEmpty { "Slot ${safeIdx + 1}" })
             .putString("slot_${safeIdx}_base_url", slot.baseUrl.trim().trimEnd('/'))
             .putString("slot_${safeIdx}_api_key", slot.apiKey.trim())
             .putString("slot_${safeIdx}_model", slot.model.trim())
             .putBoolean("slot_${safeIdx}_enabled", slot.enabled)
-            .apply()
+            .commit()
+        Log.d(TAG, "saveApiSlot index=$safeIdx ok=$ok hasKey=${slot.apiKey.isNotBlank()} model=${slot.model}")
+        return ok
     }
 
     private fun todayKey(): String {
@@ -249,7 +273,7 @@ class PikaStorage(context: Context) {
             prefs.edit()
                 .putString(KEY_USAGE_DATE, today)
                 .putInt(KEY_USAGE_COUNT, 0)
-                .apply()
+                .commit()
             return 0
         }
         return prefs.getInt(KEY_USAGE_COUNT, 0)
@@ -260,7 +284,7 @@ class PikaStorage(context: Context) {
         prefs.edit()
             .putString(KEY_USAGE_DATE, todayKey())
             .putInt(KEY_USAGE_COUNT, current)
-            .apply()
+            .commit()
         return current
     }
 
@@ -355,12 +379,42 @@ class PikaStorage(context: Context) {
     suspend fun getAllContactNotes(): List<ContactNoteEntity> =
         withContext(Dispatchers.IO) { db.styleDao().getAllContactNotes() }
 
+    private object SharedPrefsHolder {
+        @Volatile
+        private var instance: SharedPreferences? = null
+
+        fun get(context: Context): SharedPreferences {
+            return instance ?: synchronized(this) {
+                instance ?: create(context.applicationContext).also { instance = it }
+            }
+        }
+
+        private fun create(context: Context): SharedPreferences {
+            return try {
+                val masterKey = MasterKey.Builder(context)
+                    .setKeyScheme(MasterKey.KeyScheme.AES256_GCM)
+                    .build()
+                EncryptedSharedPreferences.create(
+                    context,
+                    PREFS_NAME,
+                    masterKey,
+                    EncryptedSharedPreferences.PrefKeyEncryptionScheme.AES256_SIV,
+                    EncryptedSharedPreferences.PrefValueEncryptionScheme.AES256_GCM
+                )
+            } catch (e: Exception) {
+                Log.e(TAG, "EncryptedSharedPreferences unavailable; using consistent local fallback", e)
+                context.getSharedPreferences(PREFS_FALLBACK_NAME, Context.MODE_PRIVATE)
+            }
+        }
+    }
+
     companion object {
         private const val TAG = "PikaStorage"
         private const val PREFS_NAME = "pika_encrypted_prefs"
         private const val PREFS_FALLBACK_NAME = "pika_fallback_prefs"
         const val MAX_SLOTS = 5
 
+        private const val KEY_LAST_SLOT = "last_selected_slot"
         private const val KEY_WAKE_WORD = "wake_word"
         private const val KEY_WAKE_SENSITIVITY = "wake_sensitivity"
         private const val KEY_ENROLL_SAMPLES = "enroll_samples"
@@ -374,5 +428,6 @@ class PikaStorage(context: Context) {
         private const val KEY_READ_NOTIFS = "read_notifications_aloud"
         private const val KEY_USAGE_DATE = "daily_usage_date"
         private const val KEY_USAGE_COUNT = "daily_usage_count"
+        private const val KEY_INIT_PERMS_REQUESTED = "init_perms_requested"
     }
 }
