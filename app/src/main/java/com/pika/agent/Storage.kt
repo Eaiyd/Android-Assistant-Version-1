@@ -152,81 +152,79 @@ class PikaStorage(context: Context) {
 
     var lastSelectedSlot: Int
         get() = prefs.getInt(KEY_LAST_SLOT, 0).coerceIn(0, MAX_SLOTS - 1)
-        set(value) {
-            prefs.edit().putInt(KEY_LAST_SLOT, value.coerceIn(0, MAX_SLOTS - 1)).commit()
-        }
+        set(value) { prefs.edit().putInt(KEY_LAST_SLOT, value.coerceIn(0, MAX_SLOTS - 1)).commit() }
 
     var wakeWord: String
         get() = prefs.getString(KEY_WAKE_WORD, "pika")?.trim()?.lowercase(Locale.ROOT).orEmpty().ifEmpty { "pika" }
-        set(value) {
-            prefs.edit().putString(KEY_WAKE_WORD, value.trim().lowercase(Locale.ROOT)).commit()
-        }
+        set(value) { prefs.edit().putString(KEY_WAKE_WORD, value.trim().lowercase(Locale.ROOT)).commit() }
 
     var wakeSensitivity: Float
         get() = prefs.getFloat(KEY_WAKE_SENSITIVITY, 0.7f)
-        set(value) {
-            prefs.edit().putFloat(KEY_WAKE_SENSITIVITY, value.coerceIn(0.1f, 1.0f)).commit()
-        }
+        set(value) { prefs.edit().putFloat(KEY_WAKE_SENSITIVITY, value.coerceIn(0.1f, 1.0f)).commit() }
 
     var enrollmentSamples: Int
         get() = prefs.getInt(KEY_ENROLL_SAMPLES, 0)
-        set(value) {
-            prefs.edit().putInt(KEY_ENROLL_SAMPLES, value.coerceIn(0, 10)).commit()
-        }
+        set(value) { prefs.edit().putInt(KEY_ENROLL_SAMPLES, value.coerceIn(0, 10)).commit() }
 
     var speakerCheckEnabled: Boolean
         get() = prefs.getBoolean(KEY_SPEAKER_CHECK, false)
-        set(value) {
-            prefs.edit().putBoolean(KEY_SPEAKER_CHECK, value).commit()
-        }
+        set(value) { prefs.edit().putBoolean(KEY_SPEAKER_CHECK, value).commit() }
 
     var draftMode: Boolean
         get() = prefs.getBoolean(KEY_DRAFT_MODE, true)
-        set(value) {
-            prefs.edit().putBoolean(KEY_DRAFT_MODE, value).commit()
-        }
+        set(value) { prefs.edit().putBoolean(KEY_DRAFT_MODE, value).commit() }
 
     var dryRunMode: Boolean
         get() = prefs.getBoolean(KEY_DRY_RUN, false)
-        set(value) {
-            prefs.edit().putBoolean(KEY_DRY_RUN, value).commit()
-        }
+        set(value) { prefs.edit().putBoolean(KEY_DRY_RUN, value).commit() }
+
+    var lowBatteryGuard: Boolean
+        get() = prefs.getBoolean(KEY_LOW_BATTERY_GUARD, true)
+        set(value) { prefs.edit().putBoolean(KEY_LOW_BATTERY_GUARD, value).commit() }
 
     var dailyBudgetCap: Int
         get() = prefs.getInt(KEY_DAILY_BUDGET, 50)
-        set(value) {
-            prefs.edit().putInt(KEY_DAILY_BUDGET, value.coerceAtLeast(1)).commit()
-        }
+        set(value) { prefs.edit().putInt(KEY_DAILY_BUDGET, value.coerceAtLeast(1)).commit() }
 
     var unlockPin: String
         get() = prefs.getString(KEY_UNLOCK_PIN, "").orEmpty()
-        set(value) {
-            prefs.edit().putString(KEY_UNLOCK_PIN, value.filter { it.isDigit() }).commit()
-        }
+        set(value) { prefs.edit().putString(KEY_UNLOCK_PIN, value.filter { it.isDigit() }).commit() }
 
     var unlockPassphrase: String
         get() = prefs.getString(KEY_UNLOCK_PASSPHRASE, "").orEmpty()
-        set(value) {
-            prefs.edit().putString(KEY_UNLOCK_PASSPHRASE, value.trim()).commit()
-        }
+        set(value) { prefs.edit().putString(KEY_UNLOCK_PASSPHRASE, value.trim()).commit() }
 
     var replyLanguageMode: String
         get() = prefs.getString(KEY_REPLY_LANG, "auto").orEmpty()
-        set(value) {
-            prefs.edit().putString(KEY_REPLY_LANG, value).commit()
-        }
+        set(value) { prefs.edit().putString(KEY_REPLY_LANG, value).commit() }
 
     var readNotificationsAloud: Boolean
         get() = prefs.getBoolean(KEY_READ_NOTIFS, true)
-        set(value) {
-            prefs.edit().putBoolean(KEY_READ_NOTIFS, value).commit()
-        }
+        set(value) { prefs.edit().putBoolean(KEY_READ_NOTIFS, value).commit() }
 
     var hasRequestedInitialPermissions: Boolean
         get() = prefs.getBoolean(KEY_INIT_PERMS_REQUESTED, false)
-        set(value) {
-            prefs.edit().putBoolean(KEY_INIT_PERMS_REQUESTED, value).commit()
-        }
+        set(value) { prefs.edit().putBoolean(KEY_INIT_PERMS_REQUESTED, value).commit() }
+
+    // Optional Groq / OpenAI-compatible Whisper STT settings (auto-falls back to Android SpeechRecognizer)
+    var whisperEnabled: Boolean
+        get() = prefs.getBoolean(KEY_WHISPER_ENABLED, false)
+        set(value) { prefs.edit().putBoolean(KEY_WHISPER_ENABLED, value).commit() }
+
+    var whisperBaseUrl: String
+        get() = prefs.getString(KEY_WHISPER_BASE_URL, "https://api.groq.com/openai/v1").orEmpty().trim().trimEnd('/')
+        set(value) { prefs.edit().putString(KEY_WHISPER_BASE_URL, value.trim().trimEnd('/')).commit() }
+
+    var whisperApiKey: String
+        get() = prefs.getString(KEY_WHISPER_API_KEY, "").orEmpty().trim()
+        set(value) { prefs.edit().putString(KEY_WHISPER_API_KEY, value.trim()).commit() }
+
+    var whisperModel: String
+        get() = prefs.getString(KEY_WHISPER_MODEL, "whisper-large-v3-turbo").orEmpty().trim()
+        set(value) { prefs.edit().putString(KEY_WHISPER_MODEL, value.trim()).commit() }
+
+    fun isWhisperReady(): Boolean =
+        whisperEnabled && whisperBaseUrl.isNotBlank() && whisperApiKey.isNotBlank() && whisperModel.isNotBlank()
 
     fun getApiSlot(index: Int): ApiSlot {
         val safeIdx = index.coerceIn(0, MAX_SLOTS - 1)
@@ -261,19 +259,13 @@ class PikaStorage(context: Context) {
         return ok
     }
 
-    private fun todayKey(): String {
-        val sdf = SimpleDateFormat("yyyy-MM-dd", Locale.US)
-        return sdf.format(Date())
-    }
+    private fun todayKey(): String = SimpleDateFormat("yyyy-MM-dd", Locale.US).format(Date())
 
     fun getDailyApiUsage(): Int {
         val today = todayKey()
         val storedDate = prefs.getString(KEY_USAGE_DATE, "")
         if (storedDate != today) {
-            prefs.edit()
-                .putString(KEY_USAGE_DATE, today)
-                .putInt(KEY_USAGE_COUNT, 0)
-                .commit()
+            prefs.edit().putString(KEY_USAGE_DATE, today).putInt(KEY_USAGE_COUNT, 0).commit()
             return 0
         }
         return prefs.getInt(KEY_USAGE_COUNT, 0)
@@ -281,10 +273,7 @@ class PikaStorage(context: Context) {
 
     fun incrementDailyApiUsage(): Int {
         val current = getDailyApiUsage() + 1
-        prefs.edit()
-            .putString(KEY_USAGE_DATE, todayKey())
-            .putInt(KEY_USAGE_COUNT, current)
-            .commit()
+        prefs.edit().putString(KEY_USAGE_DATE, todayKey()).putInt(KEY_USAGE_COUNT, current).commit()
         return current
     }
 
@@ -298,12 +287,7 @@ class PikaStorage(context: Context) {
     ) = withContext(Dispatchers.IO) {
         try {
             db.actionLogDao().insertLog(
-                ActionLogEntity(
-                    category = category,
-                    detail = detail,
-                    blocked = blocked,
-                    dryRun = dryRun
-                )
+                ActionLogEntity(category = category, detail = detail, blocked = blocked, dryRun = dryRun)
             )
         } catch (e: Exception) {
             Log.e(TAG, "Failed to insert action log", e)
@@ -344,11 +328,7 @@ class PikaStorage(context: Context) {
     suspend fun addStyleExample(language: String, senderName: String, text: String) =
         withContext(Dispatchers.IO) {
             db.styleDao().insertExample(
-                StyleExampleEntity(
-                    language = language,
-                    senderName = senderName.trim(),
-                    sampleText = text.trim()
-                )
+                StyleExampleEntity(language = language, senderName = senderName.trim(), sampleText = text.trim())
             )
         }
 
@@ -421,6 +401,7 @@ class PikaStorage(context: Context) {
         private const val KEY_SPEAKER_CHECK = "speaker_check"
         private const val KEY_DRAFT_MODE = "draft_mode"
         private const val KEY_DRY_RUN = "dry_run_mode"
+        private const val KEY_LOW_BATTERY_GUARD = "low_battery_guard"
         private const val KEY_DAILY_BUDGET = "daily_budget_cap"
         private const val KEY_UNLOCK_PIN = "unlock_pin"
         private const val KEY_UNLOCK_PASSPHRASE = "unlock_passphrase"
@@ -429,5 +410,9 @@ class PikaStorage(context: Context) {
         private const val KEY_USAGE_DATE = "daily_usage_date"
         private const val KEY_USAGE_COUNT = "daily_usage_count"
         private const val KEY_INIT_PERMS_REQUESTED = "init_perms_requested"
+        private const val KEY_WHISPER_ENABLED = "whisper_enabled"
+        private const val KEY_WHISPER_BASE_URL = "whisper_base_url"
+        private const val KEY_WHISPER_API_KEY = "whisper_api_key"
+        private const val KEY_WHISPER_MODEL = "whisper_model"
     }
 }
